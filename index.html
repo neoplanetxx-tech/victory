@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>V統計 リアルタイム稼働共有システム</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --primary: #1e40af;
+    --primary-soft: #eff6ff;
+    --accent: #d97706;
+    --accent-soft: #fef3c7;
+    --border: #cbd5e1;
+    --text: #0f172a;
+    --muted: #64748b;
+    --ok: #15803d;
+    --warn: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding-top: 72px;
+    padding-bottom: 48px;
+  }
+  header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    min-height: 60px;
+    z-index: 20;
+    background: #0f172a;
+    color: #fff;
+    padding: 10px 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+  }
+  header h1 { margin: 0; font-size: 1.05rem; }
+  .status-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.82rem; }
+  .badge {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #334155;
+    color: #e2e8f0;
+  }
+  .badge.live { background: #166534; color: #dcfce7; }
+  .badge.syncing { background: #92400e; color: #fef3c7; }
+  .container { max-width: 1180px; margin: 16px auto; padding: 0 12px; }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .sum-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .sum-card.total { border-color: var(--primary); background: var(--primary-soft); }
+  .sum-label { font-size: 0.78rem; color: var(--muted); font-weight: 700; }
+  .sum-main { font-size: 1.45rem; font-weight: 800; margin: 4px 0 2px; }
+  .sum-sub { font-size: 0.82rem; color: var(--muted); }
+  .toolbar {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  button, input, select {
+    font: inherit;
+    padding: 7px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+  }
+  button { cursor: pointer; font-weight: 600; }
+  button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  button.danger { background: #fff; color: var(--warn); border-color: #fca5a5; }
+  .filter-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .table-wrap {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow-x: auto;
+  }
+  table { width: 100%; border-collapse: collapse; min-width: 680px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 0.9rem; }
+  thead th {
+    position: sticky;
+    /* 0 ではなく、一番上の黒い帯の高さ（例：60px）にする */
+    top: 60px;
+    z-index: 10;
+    background: #f8fafc;
+    font-size: 0.82rem;
+    color: #334155;
+  }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.input-cell { background: var(--accent-soft); }
+  .stepper { display: inline-flex; align-items: center; gap: 4px; }
+  .stepper button { padding: 3px 8px; font-size: 0.9rem; }
+  .stepper input { width: 72px; text-align: right; font-weight: 700; background: #fff; }
+  tr.over td.input-cell { background: #fee2e2; }
+  .over-msg { color: var(--warn); font-size: 0.75rem; font-weight: 700; }
+  dialog {
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+    max-width: 560px;
+    width: 92%;
+  }
+  dialog::backdrop { background: rgba(15,23,42,0.5); }
+  .field { margin-bottom: 12px; }
+  .field label { display: block; font-size: 0.85rem; font-weight: 700; margin-bottom: 4px; }
+  .field input { width: 100%; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>V統計 リアルタイム稼働共有システム</h1>
+  <div class="status-bar">
+    <span id="syncBadge" class="badge">ローカルモード</span>
+    <button id="openConfigBtn" type="button">共有URL設定</button>
+    <button id="refreshBtn" type="button">今すぐ更新</button>
+  </div>
+</header>
+
+<div class="container">
+  <div class="summary-grid" id="summaryGrid"></div>
+
+  <div class="meta-row">
+    <div>入力開始日時: <strong id="startTime">-</strong></div>
+    <div>最終更新: <strong id="lastUpdated">-</strong></div>
+    <div>入力者: <input id="editorName" type="text" placeholder="例: 副店長" style="width:140px;padding:3px 8px;"></div>
+  </div>
+
+  <div class="toolbar">
+    <button type="button" class="filter-btn active" data-cat="all">すべて (47)</button>
+    <button type="button" class="filter-btn" data-cat="p4">4円パチンコ</button>
+    <button type="button" class="filter-btn" data-cat="p1">1円パチンコ</button>
+    <button type="button" class="filter-btn" data-cat="s20">20円スロット</button>
+    <input id="searchInput" type="search" placeholder="機種名で検索..." style="min-width:180px;">
+    <label style="font-size:0.85rem;display:flex;align-items:center;gap:4px;">
+      <input id="onlyUnset" type="checkbox"> 未入力のみ
+    </label>
+    <button id="exportCsvBtn" type="button">CSV出力</button>
+    <button id="resetBtn" type="button" class="danger">稼働リセット</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th style="width:52px;">#</th>
+          <th>機種名</th>
+          <th class="num" style="width:76px;">台数</th>
+          <th style="width:190px;">稼働（入力）</th>
+          <th class="num" style="width:88px;">稼働率</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+</div>
+
+<dialog id="configDialog">
+  <form method="dialog">
+    <h3 style="margin-top:0;">リアルタイム共有設定（GAS Webアプリ連携）</h3>
+    <p class="hint">
+      全員が同じURLにアクセスしてリアルタイム共有するには、Google スプレッドシート＋Apps ScriptのWebアプリURLを設定してください。<br>
+      未設定の場合は同一端末のブラウザ保存（タブ間リアルタイム同期）で動作します。
+    </p>
+    <div class="field">
+      <label for="gasUrlInput">GAS Webアプリ URL (https://script.google.com/macros/s/.../exec)</label>
+      <input id="gasUrlInput" type="url" placeholder="https://script.google.com/macros/s/xxxxx/exec">
+    </div>
+    <div class="field">
+      <label for="pollSecInput">自動ポーリング間隔（秒）</label>
+      <input id="pollSecInput" type="number" min="3" max="300" value="10">
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="clearConfigBtn">解除</button>
+      <button value="cancel">キャンセル</button>
+      <button id="saveConfigBtn" type="button" class="primary">保存して接続</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const MACHINES = [{"row": 5, "name": "④P大海5SP（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 6, "name": "④P大海4ブラック+（10）", "units": 10, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 7, "name": "④PA大海4アグネス（10）", "units": 10, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 8, "name": "④Pエヴァ17RED（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 9, "name": "④eReゼロ鬼2（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 10, "name": "④e牙狼13（40）", "units": 40, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 11, "name": "④eSAOファントムバレット（40）", "units": 40, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 12, "name": "④ｅ東京喰種399（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 13, "name": "④e東京喰種超デカ超一撃（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 14, "name": "④eSAO夜空（10）", "units": 10, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 15, "name": "④eカフェテラス（10）", "units": 10, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 16, "name": "④スマパチバラエティ（20）", "units": 20, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 17, "name": "④eゴジエヴァ3（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 18, "name": "④eシャングリラフロンティア（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 19, "name": "④eとある禁書3（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 20, "name": "④eミリオンゴッド（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 21, "name": "④eリコリスリコイル（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 22, "name": "④e妖怪ウオッチ（5）", "units": 5, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 23, "name": "④e花の慶次　雲（10）", "units": 10, "cat": "p4", "catLabel": "4円パチンコ"}, {"row": 24, "name": "①e花の慶次　雲（5）", "units": 5, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 25, "name": "①Pエヴァ17RED（5）", "units": 5, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 26, "name": "①バラエティ（30）", "units": 30, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 27, "name": "①P大海5SP（20）", "units": 20, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 28, "name": "①P大海4ブラック+（10）", "units": 10, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 29, "name": "①PA大海アグネス（10）", "units": 10, "cat": "p1", "catLabel": "1円パチンコ"}, {"row": 30, "name": "⑳Lミリオンゴッド（40）", "units": 40, "cat": "s20", "catLabel": "20円スロット"}, {"row": 31, "name": "⑳Lバジリスク4（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}, {"row": 32, "name": "⑳L番長番付（40）", "units": 40, "cat": "s20", "catLabel": "20円スロット"}, {"row": 33, "name": "⑳Lゼーガペイン（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 34, "name": "⑳Lヴァルヴレイヴ2（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 35, "name": "⑳Lゴジラ対エヴァ（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 36, "name": "⑳LSAO2（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}, {"row": 37, "name": "⑳Lガンゲイルオンライン（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 38, "name": "⑳Lアサルトリリィ（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 39, "name": "⑳L戦国乙女5（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 40, "name": "⑳Lリコリスリコイル（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 41, "name": "⑳Lカバネリ海門（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 42, "name": "⑳L東京喰種（40）", "units": 40, "cat": "s20", "catLabel": "20円スロット"}, {"row": 43, "name": "⑳Lスマスロバラエティ（40）", "units": 40, "cat": "s20", "catLabel": "20円スロット"}, {"row": 44, "name": "⑳L吉宗（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 45, "name": "⑳L獣王（10）", "units": 10, "cat": "s20", "catLabel": "20円スロット"}, {"row": 46, "name": "⑳BT系バラ（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}, {"row": 47, "name": "⑳SマイジャグラーⅥ（60）", "units": 60, "cat": "s20", "catLabel": "20円スロット"}, {"row": 48, "name": "⑳Sネオアイムジャグラー（40）", "units": 40, "cat": "s20", "catLabel": "20円スロット"}, {"row": 49, "name": "⑳Sウルミラ・ハッピー・ファンキー（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}, {"row": 50, "name": "⑳S沖ドキブラック（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}, {"row": 51, "name": "⑳S沖ドキゴージャス（20）", "units": 20, "cat": "s20", "catLabel": "20円スロット"}];
+const STORAGE_KEY = "v_tokei_state_v1";
+const CONFIG_KEY = "v_tokei_config_v1";
+const channel = ("BroadcastChannel" in window) ? new BroadcastChannel("v_tokei_sync") : null;
+
+let state = loadLocalState();
+let config = loadConfig();
+let currentCat = "all";
+let pollTimer = null;
+let isSaving = false;
+
+function loadLocalState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { values: {}, startTime: "", updatedAt: "", updatedBy: "" };
+}
+
+function saveLocalState(broadcast = true) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  if (broadcast && channel) channel.postMessage({ type: "state", payload: state });
+}
+
+function loadConfig() {
+  try {
+    return JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}");
+  } catch (e) {
+    return {};
+  }
+}
+
+function saveConfig() {
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+}
+
+function fmtPct(num, den) {
+  if (!den) return "0.0%";
+  return ((num / den) * 100).toFixed(1) + "%";
+}
+
+function computeSummary() {
+  const sum = {
+    p4: { units: 0, active: 0, label: "4円パチンコ" },
+    p1: { units: 0, active: 0, label: "1円パチンコ" },
+    s20: { units: 0, active: 0, label: "20円スロット" },
+  };
+  for (const m of MACHINES) {
+    const v = state.values[m.row];
+    const active = (v === "" || v === null || v === undefined) ? 0 : Number(v) || 0;
+    sum[m.cat].units += m.units;
+    sum[m.cat].active += active;
+  }
+  const pTotalUnits = sum.p4.units + sum.p1.units;
+  const pTotalActive = sum.p4.active + sum.p1.active;
+  const allUnits = pTotalUnits + sum.s20.units;
+  const allActive = pTotalActive + sum.s20.active;
+  return {
+    ...sum,
+    pTotal: { units: pTotalUnits, active: pTotalActive, label: "パチンコ計" },
+    all: { units: allUnits, active: allActive, label: "総計" },
+  };
+}
+
+function renderSummary() {
+  const s = computeSummary();
+  const cards = [s.p4, s.p1, s.pTotal, s.s20, s.all];
+  document.getElementById("summaryGrid").innerHTML = cards.map((c, idx) => `
+    <div class="sum-card ${idx === cards.length - 1 ? "total" : ""}">
+      <div class="sum-label">${c.label}</div>
+      <div class="sum-main">${fmtPct(c.active, c.units)}</div>
+      <div class="sum-sub">${c.active} / ${c.units} 台</div>
+    </div>
+  `).join("");
+  document.getElementById("startTime").textContent = state.startTime || "-";
+  document.getElementById("lastUpdated").textContent = state.updatedAt
+    ? `${state.updatedAt} (${state.updatedBy || "不明"})`
+    : "-";
+}
+
+function renderTable() {
+  const q = document.getElementById("searchInput").value.trim().toLowerCase();
+  const onlyUnset = document.getElementById("onlyUnset").checked;
+  const tbody = document.getElementById("tableBody");
+  const rows = MACHINES.filter(m => {
+    if (currentCat !== "all" && m.cat !== currentCat) return false;
+    if (q && !m.name.toLowerCase().includes(q)) return false;
+    const raw = state.values[m.row];
+    const isSet = raw !== "" && raw !== null && raw !== undefined;
+    if (onlyUnset && isSet) return false;
+    return true;
+  });
+
+  tbody.innerHTML = rows.map(m => {
+    const raw = state.values[m.row];
+    const hasVal = raw !== "" && raw !== null && raw !== undefined;
+    const valNum = hasVal ? Number(raw) : 0;
+    const over = hasVal && valNum > m.units;
+    return `
+      <tr class="${over ? "over" : ""}">
+        <td>${m.row - 4}</td>
+        <td>${m.name}</td>
+        <td class="num">${m.units}</td>
+        <td class="input-cell">
+          <div class="stepper">
+            <button type="button" onclick="stepVal(${m.row}, -1)">-</button>
+            <input type="number" min="0" max="999" value="${hasVal ? raw : ""}"
+              data-row="${m.row}" onchange="onInputChange(${m.row}, this.value)" oninput="onInputPreview(${m.row}, this.value)">
+            <button type="button" onclick="stepVal(${m.row}, 1)">+</button>
+          </div>
+          ${over ? `<div class="over-msg">台数超過</div>` : ""}
+        </td>
+        <td class="num">${fmtPct(valNum, m.units)}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function nowStr() {
+  return new Date().toLocaleString("ja-JP", { hour12: false });
+}
+
+function touchTimestamps() {
+  const hasAny = Object.values(state.values).some(v => v !== "" && v !== null && v !== undefined);
+  if (hasAny && !state.startTime) state.startTime = nowStr();
+  state.updatedAt = nowStr();
+  state.updatedBy = document.getElementById("editorName").value.trim() || state.updatedBy || "スタッフ";
+}
+
+function onInputPreview(row, val) {
+  state.values[row] = val === "" ? "" : Math.max(0, Number(val));
+  renderSummary();
+}
+
+function onInputChange(row, val) {
+  state.values[row] = val === "" ? "" : Math.max(0, Number(val));
+  touchTimestamps();
+  saveLocalState(true);
+  renderSummary();
+  renderTable();
+  pushRemoteState();
+}
+
+function stepVal(row, delta) {
+  const cur = Number(state.values[row] || 0);
+  onInputChange(row, Math.max(0, cur + delta));
+}
+
+function setBadge(text, cls) {
+  const el = document.getElementById("syncBadge");
+  el.textContent = text;
+  el.className = "badge " + (cls || "");
+}
+
+async function pushRemoteState() {
+  if (!config.gasUrl) return;
+  isSaving = true;
+  setBadge("送信中...", "syncing");
+  try {
+    await fetch(config.gasUrl, {
+      method: "POST",
+      mode: "no-cors",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({ action: "save", state })
+    });
+    setBadge("同期済み (GAS)", "live");
+  } catch (e) {
+    setBadge("送信エラー", "");
+  } finally {
+    isSaving = false;
+  }
+}
+
+async function pullRemoteState() {
+  if (!config.gasUrl || isSaving) return;
+  try {
+    const res = await fetch(config.gasUrl + (config.gasUrl.includes("?") ? "&" : "?") + "t=" + Date.now());
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.values) {
+      state = data;
+      saveLocalState(false);
+      renderSummary();
+      renderTable();
+      setBadge("同期済み (GAS)", "live");
+    }
+  } catch (e) {
+    setBadge("接続確認中", "");
+  }
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  if (!config.gasUrl) {
+    setBadge("ローカルモード", "");
+    return;
+  }
+  const sec = Math.max(3, Number(config.pollSec || 10));
+  setBadge("同期済み (GAS)", "live");
+  pullRemoteState();
+  pollTimer = setInterval(pullRemoteState, sec * 1000);
+}
+
+document.querySelectorAll(".filter-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".filter-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    currentCat = btn.dataset.cat;
+    renderTable();
+  });
+});
+
+document.getElementById("searchInput").addEventListener("input", renderTable);
+document.getElementById("onlyUnset").addEventListener("change", renderTable);
+document.getElementById("refreshBtn").addEventListener("click", pullRemoteState);
+
+document.getElementById("resetBtn").addEventListener("click", () => {
+  if (!confirm("全47機種の稼働入力をリセットしますか？")) return;
+  state = { values: {}, startTime: "", updatedAt: nowStr(), updatedBy: document.getElementById("editorName").value.trim() };
+  saveLocalState(true);
+  renderSummary();
+  renderTable();
+  pushRemoteState();
+});
+
+document.getElementById("exportCsvBtn").addEventListener("click", () => {
+  const lines = ["機種名,台数,稼働,稼働率"];
+  for (const m of MACHINES) {
+    const raw = state.values[m.row];
+    const active = (raw === "" || raw === null || raw === undefined) ? 0 : Number(raw);
+    const pct = m.units ? ((active / m.units) * 100).toFixed(1) + "%" : "0.0%";
+    lines.push(`"${m.name.replace(/"/g, '""')}",${m.units},${active},${pct}`);
+  }
+  const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `V統計_${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+});
+
+const dlg = document.getElementById("configDialog");
+document.getElementById("openConfigBtn").addEventListener("click", () => {
+  document.getElementById("gasUrlInput").value = config.gasUrl || "";
+  document.getElementById("pollSecInput").value = config.pollSec || 10;
+  dlg.showModal();
+});
+document.getElementById("saveConfigBtn").addEventListener("click", () => {
+  config.gasUrl = document.getElementById("gasUrlInput").value.trim();
+  config.pollSec = Number(document.getElementById("pollSecInput").value || 10);
+  saveConfig();
+  dlg.close();
+  startPolling();
+});
+document.getElementById("clearConfigBtn").addEventListener("click", () => {
+  config = {};
+  saveConfig();
+  dlg.close();
+  startPolling();
+});
+
+if (channel) {
+  channel.onmessage = (ev) => {
+    if (ev.data && ev.data.type === "state") {
+      state = ev.data.payload;
+      renderSummary();
+      renderTable();
+    }
+  };
+}
+
+renderSummary();
+renderTable();
+startPolling();
+</script>
+</body>
+</html>
